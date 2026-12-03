@@ -179,6 +179,7 @@ def _nominatim_search(q: str, limit: int = 5) -> list[dict[str, Any]]:
 
 
 def _commons_search(q: str, limit: int = 6) -> list[dict[str, Any]]:
+    """Search Commons for usable photographic references; exclude PDFs and non-image files."""
     response = requests.get(
         WIKIMEDIA_ENDPOINT,
         params={
@@ -186,10 +187,10 @@ def _commons_search(q: str, limit: int = 6) -> list[dict[str, Any]]:
             "generator": "search",
             "gsrsearch": q,
             "gsrnamespace": 6,
-            "gsrlimit": min(limit, 10),
+            "gsrlimit": min(max(limit * 3, 10), 30),
             "prop": "imageinfo",
-            "iiprop": "url|extmetadata",
-            "iiurlwidth": 480,
+            "iiprop": "url|mime|size|extmetadata",
+            "iiurlwidth": 640,
             "format": "json",
         },
         headers={"User-Agent": USER_AGENT},
@@ -200,62 +201,33 @@ def _commons_search(q: str, limit: int = 6) -> list[dict[str, Any]]:
     results = []
     for page in pages.values():
         info = (page.get("imageinfo") or [{}])[0]
+        mime = str(info.get("mime", "")).lower()
         title = page.get("title", "")
+        # Book scans and other document thumbnails are not useful visual references.
+        if not mime.startswith("image/") or mime in ("image/svg+xml", "image/vnd.djvu"):
+            continue
+        if title.lower().endswith((".pdf", ".djvu", ".svg")):
+            continue
+        width, height = int(info.get("width") or 0), int(info.get("height") or 0)
+        if width < 500 or height < 300:
+            continue
         results.append({
             "title": title,
             "thumbnail": info.get("thumburl"),
             "file_url": info.get("url"),
+            "mime": mime,
+            "width": width,
+            "height": height,
             "description_url": "https://commons.wikimedia.org/wiki/" + title.replace(" ", "_"),
         })
-    return results
-
-
-def _compare_commons_images(uploaded: Image.Image, matches: list[dict[str, Any]], limit: int = 3) -> dict[str, Any]:
-    """Compare the uploaded photo with a few Commons thumbnails using Gemini vision."""
-    if not GEMINI_API_KEY:
-        return {"available": False, "reason": "Gemini is not configured.", "comparisons": []}
-    references = []
-    for match in matches[:max(1, min(limit, 3))]:
-        url = match.get("thumbnail")
-        if not url:
-            continue
-        try:
-            response = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=12, stream=True)
-            response.raise_for_status()
-            content = response.raw.read(1_500_001)
-            if len(content) > 1_500_000:
-                continue
-            reference = Image.open(io.BytesIO(content)).convert("RGB")
-            reference.thumbnail((768, 768), Image.Resampling.LANCZOS)
-            references.append((match.get("title", "Untitled Commons image"), reference))
-        except (requests.RequestException, OSError, ValueError):
-            continue
-    if not references:
-        return {"available": True, "comparisons": [], "note": "No usable reference thumbnails were retrieved."}
-    try:
-        from google import genai
-        from google.genai import types
-
-        prompt = (
-            "Compare the first image (user photograph) with each following reference image. "
-            "Return JSON with key comparisons, an array containing reference_title, visual_similarity "
-            "(one of strong, moderate, weak, none), shared_visual_evidence, conflicting_evidence, "
-            "and limitations. Compare only visible architecture, geometry, object arrangement, signs, "
-            "and scene details. Do not infer that images show the same place from a shared broad theme. "
-            "Do not provide coordinates or claim identity without distinctive matching details."
-        )
-        contents: list[Any] = [prompt, _gemini_ready_image(uploaded)]
-        for title, reference in references:
-            contents.extend([f"REFERENCE IMAGE: {title}", reference])
-        client = genai.Client(api_key=GEMINI_API_KEY)
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=contents,
-            config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.1),
-        )
-        return {"available": True, "model": GEMINI_MODEL, **json.loads(response.text)}
-    except Exception as exc:
-        return {"available": False, "reason": f"Visual comparison failed: {type(exc).__name__}: {exc}", "comparisons": []}
+    # Prefer ground-level street/architecture photographs over aerial overviews.
+    def relevance(item: dict[str, Any]) -> int:
+        title = item["title"].lower()
+        score = sum(term in title for term in ("street", "road", "via ", "arch", "forum", "house", "ruins", "building"))
+        score -= sum(term in title for term in ("aerial", "satellite", "panorama", "map", "book", "cover"))
+        return score
+    results.sort(key=relevance, reverse=True)
+    return results[:max(1, min(limit, 10))]
 
 
 @mcp.tool()
@@ -442,14 +414,25 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
             search_errors.append(f"{query}: {type(exc).__name__}")
 
     visual_matches = []
-    # Commons search is supplementary text search, not reverse-image matching.
+    # Run focused searches separately; broad multi-site queries tend to return books and unrelated files.
+    # Commons results remain text-retrieved references, not reverse-image matches.
     commons_terms = site_names[:2] or landmarks[:2] or distinctive[:1]
-    commons_query = " ".join(commons_terms + region_names[:1])[:160]
-    if commons_query:
+    commons_queries = []
+    for site in commons_terms:
+        commons_queries.extend([f"{site} street", f"{site} ancient street ruins"])
+    if not commons_queries and region_names:
+        commons_queries.append(f"ancient Roman street ruins {region_names[0]}")
+    seen_commons = set()
+    for commons_query in commons_queries[:4]:
         try:
-            visual_matches = _commons_search(commons_query, min(max_candidates, 5))
+            for match in _commons_search(commons_query[:160], 5):
+                key = match.get("file_url") or match.get("title")
+                if key and key not in seen_commons:
+                    seen_commons.add(key)
+                    visual_matches.append(match)
         except requests.RequestException:
-            pass
+            continue
+    visual_matches = visual_matches[:5]
 
     image_comparison = _compare_commons_images(image, visual_matches, limit=3) if visual_matches else {
         "available": True, "comparisons": [], "note": "No Commons reference images were found."
