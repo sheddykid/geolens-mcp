@@ -25,7 +25,13 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 NOMINATIM_URL = os.getenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org")
 WIKIMEDIA_ENDPOINT = "https://commons.wikimedia.org/w/api.php"
 MAX_IMAGE_BYTES = int(os.getenv("MAX_IMAGE_BYTES", str(12 * 1024 * 1024)))
-mcp = FastMCP(APP_NAME, host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
+mcp = FastMCP(
+    APP_NAME,
+    host="0.0.0.0",
+    port=int(os.getenv("PORT", "8000")),
+    stateless_http=True,
+    json_response=True,
+)
 _NOMINATIM_LOCK = threading.Lock()
 _NOMINATIM_LAST_REQUEST = 0.0
 NOMINATIM_MIN_INTERVAL = max(1.0, float(os.getenv("NOMINATIM_MIN_INTERVAL", "1.1")))
