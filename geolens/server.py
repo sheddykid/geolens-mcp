@@ -21,7 +21,7 @@ USER_AGENT = os.getenv(
     "GeoLensMCP/0.1 (photo geolocation research tool; configure a real contact address)",
 )
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 NOMINATIM_URL = os.getenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org")
 WIKIMEDIA_ENDPOINT = "https://commons.wikimedia.org/w/api.php"
 MAX_IMAGE_BYTES = int(os.getenv("MAX_IMAGE_BYTES", str(12 * 1024 * 1024)))
