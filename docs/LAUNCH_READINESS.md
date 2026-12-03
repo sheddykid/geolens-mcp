@@ -1,36 +1,44 @@
 # GeoLens launch readiness
 
-This checklist separates documentation/deployment work from controls that still need operational validation.
+This checklist separates implemented capabilities from external-release requirements that still need live validation.
 
-## Completed in repository
+## Implemented
 
-- [x] README describes the current hosted endpoint and customer-specific Bearer authentication.
-- [x] README lists the current Supabase and Gemini server-side environment variables.
-- [x] README explains the Vercel POST-only Streamable HTTP constraint.
-- [x] API access guide documents authentication responses and the current operator-provisioned onboarding model.
-- [x] API access guide documents key replacement, client configuration, and operator responsibilities.
+- [x] README documents the hosted MCP endpoint, customer authentication, and administrator API.
+- [x] Private Supabase API-key, usage, and rate-limit tables have RLS enabled.
+- [x] Customer keys are stored as SHA-256 hashes, not raw values.
+- [x] Shared per-key minute/day rate limits are enforced through Supabase.
+- [x] Administrator-only database RPCs issue, list, and revoke customer keys.
+- [x] RPC execute privileges are limited to `service_role`; `anon` and `authenticated` cannot execute them.
+- [x] Administrator API endpoint supports list, create-once, and revoke operations.
+- [x] Customer keys cannot create admin keys or revoke administrator keys.
+- [x] Legacy optional-token MCP route has been replaced with the same mandatory customer-key auth app.
+- [x] SQL create/revoke flow was exercised using a temporary test key, which was immediately revoked.
 
-## Required before inviting external customers
+## Required live validation before inviting customers
 
-- [ ] Confirm the production Vercel deployment is Ready and serves the updated documentation.
-- [ ] Test initialize and tools/list with a non-owner customer key.
-- [ ] Test missing, malformed, revoked, expired, and rate-limited keys.
-- [ ] Verify minute/day quotas are shared across concurrent serverless instances.
-- [ ] Verify usage events contain no raw key, image bytes, or unnecessary image metadata.
-- [ ] Review Supabase backups, access policies, service-role exposure, and key issuance permissions.
+- [ ] Confirm latest Vercel production deployment is Ready.
+- [ ] Verify unauthenticated requests to `/api/admin` return 401.
+- [ ] Verify owner/admin key can list keys and see only metadata, not hashes.
+- [ ] Create one temporary customer key through the HTTP API, verify it authenticates to MCP, then revoke it and verify it receives 401.
+- [ ] Verify a non-admin customer key receives 403 from `/api/admin`.
+- [ ] Verify invalid, expired, revoked, and rate-limited keys receive expected responses.
+- [ ] Confirm minute/day quotas remain shared across concurrent serverless instances.
+- [ ] Confirm logs never include raw keys, authorization headers, or uploaded image bytes.
 - [ ] Configure provider usage/cost alerts and operational error monitoring.
 - [ ] Publish privacy, retention, acceptable-use, and support/revocation policies.
-- [ ] Set up a support contact and a documented incident/key-compromise response.
-- [ ] Decide whether external access is invitation-only or open signup; do not advertise self-service signup until it exists.
+- [ ] Set up a support contact and incident/key-compromise response.
+- [ ] Replace public Nominatim before sustained high-volume traffic; current throttling is per serverless instance, not global.
 
 ## Scale and commercial readiness
 
-- [ ] Replace public Nominatim with a provider/deployment suitable for expected traffic; per-instance throttling is not a global limit.
-- [ ] Set actual free/pro quotas from measured Gemini, Vercel, Supabase, and geocoding costs.
-- [ ] Implement customer usage visibility and quota notifications.
-- [ ] Implement secure self-service key rotation/revocation if customer volume justifies it.
-- [ ] Add billing only after plan limits, costs, refund/support handling, and terms are defined.
+- [ ] Build customer identity and self-service signup only after deciding the identity-verification model.
+- [ ] Build a customer dashboard for usage and key management.
+- [ ] Add secure self-service rotation/revocation.
+- [ ] Establish plan limits from measured Gemini, Vercel, Supabase, and geocoding costs.
+- [ ] Add billing only after pricing, taxes, refunds, support, and terms are defined.
+- [ ] Migrate the backend from the legacy Supabase `service_role` key to the newer secret-key model before Supabase's announced early-2027 deprecation.
 
 ## Release rule
 
-Do not describe GeoLens as generally available or production-ready for unrestricted traffic until the required external-customer checks above have passed. A successful owner-key test confirms that one authenticated path works; it does not validate onboarding, tenant isolation, cost controls, or scale.
+Do not advertise unrestricted general availability until the required live validation and privacy/support work above has passed. A successful owner-key test validates one access path; it does not establish tenant-scale reliability, cost controls, or production support readiness.
