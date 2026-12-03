@@ -30,11 +30,17 @@ Authorization: Bearer YOUR_GEOLENS_API_KEY
 
 API keys are authenticated and rate-limited through the private Supabase backend. The server stores a SHA-256 hash of each key rather than the raw key. Never commit or share API keys, the Supabase service-role key, or Gemini credentials.
 
-### Current onboarding status
+### API key management
 
-Customer keys are provisioned by the project operator; there is not currently a public self-service signup, billing, or key-management portal. To request access, contact the GeoLens project operator through the channel where this service was provided. Do not send API keys in support messages.
+Customer keys are provisioned by an administrator. The administrator-only endpoint is:
 
-See [API access and client setup](docs/API_ACCESS.md) for client configuration and operator notes.
+```
+https://geolens-mcp.vercel.app/api/admin
+```
+
+It supports listing key metadata, issuing a customer key (returned once), and revoking a customer key. It requires an active `admin`-plan GeoLens key; ordinary customer keys are denied. This is an operator API, not a public signup or customer dashboard.
+
+See [API access and client setup](docs/API_ACCESS.md) for request examples, defaults, and onboarding instructions. See [launch readiness](docs/LAUNCH_READINESS.md) for remaining external-release work.
 
 ## Deploy to Vercel
 
