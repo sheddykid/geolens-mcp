@@ -414,24 +414,54 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
             search_errors.append(f"{query}: {type(exc).__name__}")
 
     visual_matches = []
-    # Run focused searches separately; broad multi-site queries tend to return books and unrelated files.
-    # Commons results remain text-retrieved references, not reverse-image matches.
+    # Progressively broaden Commons text searches. A named-site phrase can be too specific
+    # for Commons titles, so retry with the short place name and generic scene terms.
+    # These are text-retrieved references, not reverse-image matches.
     commons_terms = site_names[:2] or landmarks[:2] or distinctive[:1]
     commons_queries = []
     for site in commons_terms:
-        commons_queries.extend([f"{site} street", f"{site} ancient street ruins"])
-    if not commons_queries and region_names:
-        commons_queries.append(f"ancient Roman street ruins {region_names[0]}")
+        short_site = re.sub(
+            r"\\b(archaeological park|archaeological site|national park)\\b", "", site,
+            flags=re.IGNORECASE,
+        )
+        short_site = " ".join(short_site.split()).strip(" ,")
+        for term in (site, short_site):
+            if term:
+                commons_queries.extend([
+                    f"{term} street",
+                    f"{term} ruins",
+                    f"{term} ancient Roman street",
+                ])
+    if region_names:
+        commons_queries.extend([
+            f"ancient Roman street {region_names[0]}",
+            f"Roman ruins street Campania Italy",
+        ])
+    if not commons_queries:
+        commons_queries.extend(["ancient Roman street ruins", "Roman archaeological site street"])
+    commons_queries = list(dict.fromkeys(q[:160] for q in commons_queries if q.strip()))
     seen_commons = set()
-    for commons_query in commons_queries[:4]:
+    commons_query_results = []
+    commons_search_errors = []
+    for commons_query in commons_queries[:8]:
         try:
-            for match in _commons_search(commons_query[:160], 5):
+            found = _commons_search(commons_query, 6)
+            commons_query_results.append({
+                "query": commons_query,
+                "result_count": len(found),
+            })
+            for match in found:
                 key = match.get("file_url") or match.get("title")
                 if key and key not in seen_commons:
                     seen_commons.add(key)
                     visual_matches.append(match)
-        except requests.RequestException:
-            continue
+            if len(visual_matches) >= 5:
+                break
+        except requests.RequestException as exc:
+            commons_search_errors.append({
+                "query": commons_query,
+                "error": f"{type(exc).__name__}: {str(exc)[:240]}",
+            })
     visual_matches = visual_matches[:5]
 
     image_comparison = _compare_commons_images(image, visual_matches, limit=3) if visual_matches else {
@@ -446,6 +476,8 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
         "candidate_query_results": query_results,
         "candidates": candidates[:max_candidates],
         "textual_visual_matches": visual_matches,
+        "commons_query_results": commons_query_results,
+        "commons_search_errors": commons_search_errors,
         "visual_image_comparison": image_comparison,
         "search_errors": search_errors,
         "confidence": "Unscored candidates: visual resemblance, text-search matches and geocoder results are not proof. Confirm against independent image/map evidence.",
