@@ -316,15 +316,20 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
                 if isinstance(entry, str) and entry.strip():
                     output.append(entry.strip())
                 elif isinstance(entry, dict):
-                    # Prefer human-readable names; avoid sending serialized JSON blobs to geocoders.
-                    name = entry.get("name") or entry.get("site") or entry.get("landmark") or entry.get("region")
-                    reason = entry.get("reason") or entry.get("visual_reason")
+                    # Accept Gemini's alternate structured field names, especially site_name.
+                    name = (
+                        entry.get("site_name") or entry.get("name") or entry.get("site")
+                        or entry.get("landmark") or entry.get("region")
+                    )
                     if name:
-                        output.append(f"{name}: {reason}" if reason else str(name))
+                        output.append(str(name).strip())
             return output
         if isinstance(value, dict):
-            name = value.get("name") or value.get("region") or value.get("site")
-            return [str(name)] if name else []
+            name = (
+                value.get("site_name") or value.get("name") or value.get("region")
+                or value.get("site") or value.get("landmark")
+            )
+            return [str(name).strip()] if name else []
         return []
 
     regions = _strings(analysis.get("candidate_regions"))
@@ -334,7 +339,7 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
     distinctive = _strings(analysis.get("distinctive_features"))
     scene = _strings(analysis.get("scene_type"))
 
-    # Geocoders work best with concise place names, not Gemini's explanatory prose.
+    # Remove explanatory text if a model returns "place: reason".
     def _clean_place_name(value: str) -> str:
         value = re.split(r"\\s*[:—–]\\s*", value, maxsplit=1)[0]
         value = re.sub(r"\\s*\\([^)]*\\)\\s*$", "", value)
@@ -343,26 +348,35 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
     site_names = list(dict.fromkeys(_clean_place_name(x) for x in sites if _clean_place_name(x)))
     region_names = list(dict.fromkeys(_clean_place_name(x) for x in regions if _clean_place_name(x)))
 
-    # Prioritize direct named-site lookups and common place-name variants.
+    # Named site lookups first. Do not depend on generic scene descriptions to find known sites.
     search_queries = []
     for site in site_names[:5]:
         for region in region_names[:2]:
             search_queries.append(f"{site}, {region}")
         search_queries.append(site)
         if "pompeii" in site.lower():
-            search_queries.extend(["Pompeii, Italy", "Archaeological Park of Pompeii, Pompei, Italy"])
+            search_queries.extend([
+                "Pompeii, Italy",
+                "Pompei, Campania, Italy",
+                "Archaeological Park of Pompeii, Pompei, Italy",
+            ])
+        elif "herculaneum" in site.lower():
+            search_queries.extend([
+                "Herculaneum, Italy",
+                "Ercolano, Campania, Italy",
+                "Archaeological Park of Herculaneum, Ercolano, Italy",
+            ])
     for text in visible_text[:2]:
         clean_text = _clean_place_name(text)
         if clean_text:
             search_queries.append(clean_text)
-    # Use concise visual descriptors only as lower-priority regional fallbacks.
     for region in region_names[:2]:
         if scene:
             search_queries.append(f"{_clean_place_name(scene[0])}, {region}")
         if landmarks:
             search_queries.append(f"{_clean_place_name(landmarks[0])}, {region}")
 
-    search_queries = list(dict.fromkeys(" ".join(q.split())[:180] for q in search_queries if q.strip()))[:10]
+    search_queries = list(dict.fromkeys(" ".join(q.split())[:180] for q in search_queries if q.strip()))[:12]
     candidates = []
     seen = set()
     search_errors = []
