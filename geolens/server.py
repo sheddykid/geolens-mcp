@@ -6,6 +6,9 @@ import io
 import json
 import os
 import re
+import threading
+import time
+from functools import lru_cache
 from typing import Any
 
 import requests
@@ -23,6 +26,10 @@ NOMINATIM_URL = os.getenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org"
 WIKIMEDIA_ENDPOINT = "https://commons.wikimedia.org/w/api.php"
 MAX_IMAGE_BYTES = int(os.getenv("MAX_IMAGE_BYTES", str(12 * 1024 * 1024)))
 mcp = FastMCP(APP_NAME, host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
+_NOMINATIM_LOCK = threading.Lock()
+_NOMINATIM_LAST_REQUEST = 0.0
+NOMINATIM_MIN_INTERVAL = max(1.0, float(os.getenv("NOMINATIM_MIN_INTERVAL", "1.1")))
+GEMINI_IMAGE_MAX_DIMENSION = max(512, int(os.getenv("GEMINI_IMAGE_MAX_DIMENSION", "1280")))
 
 
 def _decode_image(image_base64: str) -> tuple[bytes, Image.Image]:
@@ -32,10 +39,21 @@ def _decode_image(image_base64: str) -> tuple[bytes, Image.Image]:
         raise ValueError(f"Image exceeds {MAX_IMAGE_BYTES // (1024 * 1024)} MB limit")
     image = Image.open(io.BytesIO(data))
     image.verify()
-    image = Image.open(io.BytesIO(data)).convert("RGB")
+    image = Image.open(io.BytesIO(data))
     if image.width * image.height > 40_000_000:
         raise ValueError("Image dimensions exceed 40 megapixels")
+    image = image.convert("RGB")
     return data, image
+
+
+def _gemini_ready_image(image: Image.Image) -> Image.Image:
+    """Downscale large photos before sending them to Gemini to reduce latency and payload."""
+    optimized = image.copy()
+    optimized.thumbnail(
+        (GEMINI_IMAGE_MAX_DIMENSION, GEMINI_IMAGE_MAX_DIMENSION),
+        Image.Resampling.LANCZOS,
+    )
+    return optimized
 
 
 def _rational(value: Any) -> float:
@@ -93,6 +111,7 @@ def _gemini_vision(image: Image.Image, prompt: str) -> dict[str, Any]:
         from google.genai import types
 
         client = genai.Client(api_key=GEMINI_API_KEY)
+        image = _gemini_ready_image(image)
         instruction = (
             "You are a cautious photo-geolocation analyst. Analyse only visible evidence. "
             "Do not guess an exact address. Return JSON with keys: scene_type, visible_text, landmarks, "
@@ -113,9 +132,14 @@ def _gemini_vision(image: Image.Image, prompt: str) -> dict[str, Any]:
         return {"available": False, "reason": f"Gemini analysis failed: {type(exc).__name__}: {exc}", "visual_clues": []}
 
 
-def _nominatim_search(q: str, limit: int = 5) -> list[dict[str, Any]]:
-    if len(q.strip()) < 2:
-        return []
+@lru_cache(maxsize=256)
+def _nominatim_search_cached(q: str, limit: int) -> tuple[dict[str, Any], ...]:
+    global _NOMINATIM_LAST_REQUEST
+    with _NOMINATIM_LOCK:
+        wait = NOMINATIM_MIN_INTERVAL - (time.monotonic() - _NOMINATIM_LAST_REQUEST)
+        if wait > 0:
+            time.sleep(wait)
+        _NOMINATIM_LAST_REQUEST = time.monotonic()
     response = requests.get(
         f"{NOMINATIM_URL}/search",
         params={"q": q, "format": "jsonv2", "addressdetails": 1, "limit": min(limit, 10)},
@@ -123,7 +147,7 @@ def _nominatim_search(q: str, limit: int = 5) -> list[dict[str, Any]]:
         timeout=20,
     )
     response.raise_for_status()
-    return [
+    return tuple(
         {
             "name": item.get("name"),
             "display_name": item.get("display_name"),
@@ -136,7 +160,14 @@ def _nominatim_search(q: str, limit: int = 5) -> list[dict[str, Any]]:
             "map_url": f"https://www.openstreetmap.org/?mlat={item['lat']}&mlon={item['lon']}#map=16/{item['lat']}/{item['lon']}",
         }
         for item in response.json()
-    ]
+    )
+
+
+def _nominatim_search(q: str, limit: int = 5) -> list[dict[str, Any]]:
+    query = " ".join(q.split())[:240]
+    if len(query) < 2:
+        return []
+    return [dict(item) for item in _nominatim_search_cached(query, max(1, min(int(limit), 10)))]
 
 
 def _commons_search(q: str, limit: int = 6) -> list[dict[str, Any]]:
@@ -245,6 +276,7 @@ def get_location_details(latitude: float, longitude: float) -> dict[str, Any]:
 def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) -> dict[str, Any]:
     """End-to-end photo geolocation: inspect EXIF, analyse visual clues, search place candidates and return evidence with calibrated qualitative confidence."""
     data, image = _decode_image(image_base64)
+    max_candidates = max(1, min(int(max_candidates), 10))
     metadata = _metadata(data)
     if metadata.get("gps"):
         gps = metadata["gps"]
