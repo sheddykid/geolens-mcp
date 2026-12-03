@@ -230,6 +230,89 @@ def _commons_search(q: str, limit: int = 6) -> list[dict[str, Any]]:
     return results[:max(1, min(limit, 10))]
 
 
+def _compare_commons_images(uploaded: Image.Image, matches: list[dict[str, Any]], limit: int = 3) -> dict[str, Any]:
+    """Compare the uploaded photo with retrieved Commons thumbnails using Gemini Vision."""
+    if not GEMINI_API_KEY:
+        return {"available": False, "reason": "GEMINI_API_KEY is not configured.", "comparisons": []}
+
+    references = []
+    retrieval_errors = []
+    for match in matches[:max(1, min(int(limit), 3))]:
+        url = match.get("thumbnail")
+        if not url:
+            retrieval_errors.append({"title": match.get("title"), "error": "Missing thumbnail URL"})
+            continue
+        try:
+            response = requests.get(
+                url, headers={"User-Agent": USER_AGENT}, timeout=15, stream=True
+            )
+            response.raise_for_status()
+            content = response.raw.read(1_500_001)
+            if len(content) > 1_500_000:
+                retrieval_errors.append({"title": match.get("title"), "error": "Thumbnail exceeds 1.5 MB"})
+                continue
+            reference = Image.open(io.BytesIO(content)).convert("RGB")
+            reference.thumbnail((768, 768), Image.Resampling.LANCZOS)
+            references.append((match.get("title", "Untitled Commons image"), reference))
+        except (requests.RequestException, OSError, ValueError) as exc:
+            retrieval_errors.append({
+                "title": match.get("title"),
+                "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+            })
+
+    if not references:
+        return {
+            "available": True,
+            "comparisons": [],
+            "note": "Commons search returned files, but no usable reference thumbnails could be downloaded.",
+            "thumbnail_errors": retrieval_errors,
+        }
+
+    try:
+        from google import genai
+        from google.genai import types
+
+        prompt = (
+            "Compare the first image (user photograph) with each following reference image. "
+            "Return JSON with key comparisons, an array containing reference_title, visual_similarity "
+            "(one of strong, moderate, weak, none), shared_visual_evidence, conflicting_evidence, "
+            "and limitations. Compare only visible architecture, geometry, object arrangement, signs, "
+            "and scene details. Do not infer that images show the same place from a shared broad theme. "
+            "Do not provide coordinates or claim identity without distinctive matching details."
+        )
+        contents: list[Any] = [prompt, _gemini_ready_image(uploaded)]
+        for title, reference in references:
+            contents.extend([f"REFERENCE IMAGE: {title}", reference])
+        client = genai.Client(api_key=GEMINI_API_KEY)
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=contents,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.1,
+            ),
+        )
+        result = json.loads(response.text)
+        if not isinstance(result, dict):
+            raise ValueError("Gemini returned a non-object comparison payload")
+        result.update({
+            "available": True,
+            "model": GEMINI_MODEL,
+            "references_compared": len(references),
+        })
+        if retrieval_errors:
+            result["thumbnail_errors"] = retrieval_errors
+        return result
+    except Exception as exc:
+        return {
+            "available": False,
+            "reason": f"Visual comparison failed: {type(exc).__name__}: {str(exc)[:300]}",
+            "comparisons": [],
+            "references_retrieved": len(references),
+            "thumbnail_errors": retrieval_errors,
+        }
+
+
 @mcp.tool()
 def extract_image_metadata(image_base64: str) -> dict[str, Any]:
     """Extract image dimensions, basic camera metadata and embedded GPS coordinates. Pass base64 image bytes (data URL prefix optional)."""
