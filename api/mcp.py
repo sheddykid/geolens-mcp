@@ -18,10 +18,9 @@ from geolens.server import mcp
 
 _mcp_app = mcp.streamable_http_app()
 _SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
-_SUPABASE_SERVICE_KEY = (
-    os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
-    or os.getenv("SUPABASE_SECRET_KEY", "").strip()
-)
+# Use the legacy service_role JWT here: it is accepted by both the apikey and
+# Authorization headers. Keep it server-side only; never use it in a browser.
+_SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
 
 
 def _rpc(function_name: str, payload: dict[str, Any]) -> Any:
