@@ -143,6 +143,18 @@ class CustomerAPIKeyAuth:
                 scope["raw_path"] = raw_path[4:] or b"/"
 
         try:
+            # Streamable HTTP permits clients to open an optional GET SSE stream.
+            # Vercel Functions cannot keep that stream open indefinitely; return
+            # 405 so clients use the supported request/response POST transport.
+            if scope.get("method", "GET").upper() == "GET":
+                for message in _response(
+                    405,
+                    "GET-based SSE streams are not supported; send MCP requests using POST.",
+                    [(b"allow", b"POST, DELETE, OPTIONS")],
+                ):
+                    await tracked_send(message)
+                return
+
             await self.app(scope, receive, tracked_send)
         finally:
             duration_ms = max(0, int((time.monotonic() - started) * 1000))
