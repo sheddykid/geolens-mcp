@@ -194,13 +194,15 @@ async def app(scope: dict, receive: Any, send: Any) -> None:
                 return
             plan = body.get("plan", "free")
             defaults = {"free": (10, 500), "pro": (60, 10000)}
-            if plan not in defaults:
+            if not isinstance(plan, str) or plan not in defaults:
                 await _send(send, 400, {"error": "plan must be free or pro"})
                 return
             try:
                 rpm = int(body.get("requests_per_minute", defaults[plan][0]))
                 rpd = int(body.get("requests_per_day", defaults[plan][1]))
                 expires_at = _expiry(body.get("expires_at"))
+                if not (1 <= rpm <= 600) or not (1 <= rpd <= 100000):
+                    raise ValueError("Limits must be 1-600 requests/minute and 1-100000 requests/day")
             except (TypeError, ValueError) as exc:
                 await _send(send, 400, {"error": str(exc)})
                 return
