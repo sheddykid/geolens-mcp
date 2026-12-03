@@ -86,7 +86,7 @@ Revocation takes effect on subsequent authenticated requests. Administrator-plan
 Set the admin key in a protected environment variable first; do not hard-code it in a script committed to Git:
 
 ```powershell
-$headers = @{ Authorization = "Bearer $env:GEOLENS_ADMIN_KEY" }
+$headers = @{ Authorization = "Bearer $env:GEOLENS_API_KEY" }
 Invoke-RestMethod -Method Get -Uri "https://geolens-mcp.vercel.app/api/admin" -Headers $headers
 ```
 
