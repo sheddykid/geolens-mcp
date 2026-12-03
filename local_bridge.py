@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -50,8 +51,8 @@ async def _call_remote(tool_name: str, arguments: dict[str, Any]) -> Any:
     async with streamablehttp_client(
         REMOTE_URL,
         headers=headers,
-        timeout=30,
-        sse_read_timeout=60,
+        timeout=timedelta(seconds=30),
+        sse_read_timeout=timedelta(seconds=60),
     ) as (read_stream, write_stream, _get_session_id):
         async with ClientSession(read_stream, write_stream) as session:
             await session.initialize()
