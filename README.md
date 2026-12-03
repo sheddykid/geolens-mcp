@@ -23,10 +23,12 @@ This repository is configured for Vercel's Python runtime and exposes the MCP se
    | Variable | Required | Description |
    | --- | --- | --- |
    | `GEMINI_API_KEY` | Yes for visual analysis | API key from Google AI Studio. |
-   | `GEMINI_MODEL` | No | Defaults to `gemini-2.5-flash`. |
+   | `GEMINI_MODEL` | No | Defaults to `gemini-3.5-flash-lite`. Set this to a model enabled for your AI Studio project. |
    | `GEOLENS_USER_AGENT` | Yes for responsible OSM use | Set a descriptive user agent with a real contact address. |
    | `GEOLENS_API_TOKEN` | Strongly recommended | Long random bearer token protecting the public MCP endpoint. |
    | `MAX_IMAGE_BYTES` | No | Defaults to 3 MiB for hosted image payloads. |
+   | `GEMINI_IMAGE_MAX_DIMENSION` | No | Maximum image dimension sent to Gemini; defaults to 1280 pixels. |
+   | `NOMINATIM_MIN_INTERVAL` | No | Minimum seconds between public Nominatim requests in one running instance; defaults to 1.1 seconds. |
 4. Deploy the project.
 5. The MCP Streamable HTTP endpoint is expected at:
 
@@ -65,13 +67,25 @@ python -m geolens.server
 
 The local server uses Streamable HTTP by default. For a stdio MCP client, set `MCP_TRANSPORT=stdio` and run the module as a subprocess.
 
+## Production validation checklist
+
+Before sharing the endpoint with other users, verify all of the following against the deployed URL:
+
+1. An MCP client can initialize and list all seven tools.
+2. Requests without the bearer token receive HTTP 401; requests with the token succeed.
+3. A photo with retained EXIF GPS returns coordinates and reverse-geocoded details.
+4. A photo without GPS returns visual clues and clearly labelled candidate locations.
+5. Invalid base64, oversized images, and out-of-range coordinates fail safely.
+6. Gemini quota/rate-limit errors and OpenStreetMap timeouts return useful errors without exposing secrets.
+7. The Vercel deployment logs contain no API keys, bearer tokens, or image payloads.
+
 ## Important limitations
 
 - EXIF GPS is useful only when the original photo retains its GPS metadata. Metadata can be stripped or edited.
 - Gemini identifies visual clues; it cannot guarantee an exact location.
 - Wikimedia Commons search is text-based. This project does not provide pixel-level reverse-image search.
 - Indoor, generic, and rural scenes may not contain enough distinctive evidence for unique geolocation.
-- OpenStreetMap's public Nominatim service has a strict usage policy (including a maximum of one request per second). Do not use the public endpoint for high-volume production traffic; add caching and comply with the [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/).
+- OpenStreetMap's public Nominatim service has a strict usage policy (including a maximum of one request per second). GeoLens caches repeated searches and throttles requests within each running instance, but serverless instances do not share a global rate limiter. Do not use the public endpoint for high-volume production traffic; use a hosted geocoder or your own Nominatim instance and comply with the [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/).
 - Public API quotas and Vercel plan limits apply. Free tiers are not unlimited or guaranteed permanently.
 
 ## Privacy and security
