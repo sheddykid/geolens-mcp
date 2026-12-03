@@ -334,30 +334,44 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
     distinctive = _strings(analysis.get("distinctive_features"))
     scene = _strings(analysis.get("scene_type"))
 
-    # Search named site hypotheses first, then combine visual descriptors with regional context.
-    search_queries = []
-    for site in sites[:5]:
-        for region in regions[:2]:
-            search_queries.append(f"{site} {region}")
-        search_queries.append(site)
-    for text in visible_text[:2]:
-        search_queries.append(text)
-    for region in regions[:2]:
-        if scene:
-            search_queries.append(f"{scene[0]} {region}")
-        if landmarks:
-            search_queries.append(f"{landmarks[0]} {region}")
-        if distinctive:
-            search_queries.append(f"{distinctive[0]} {region}")
+    # Geocoders work best with concise place names, not Gemini's explanatory prose.
+    def _clean_place_name(value: str) -> str:
+        value = re.split(r"\\s*[:—–]\\s*", value, maxsplit=1)[0]
+        value = re.sub(r"\\s*\\([^)]*\\)\\s*$", "", value)
+        return " ".join(value.split()).strip(" ,.;")
 
-    # Deduplicate while preserving priority and cap public geocoder requests.
-    search_queries = list(dict.fromkeys(" ".join(q.split())[:240] for q in search_queries if q.strip()))[:8]
+    site_names = list(dict.fromkeys(_clean_place_name(x) for x in sites if _clean_place_name(x)))
+    region_names = list(dict.fromkeys(_clean_place_name(x) for x in regions if _clean_place_name(x)))
+
+    # Prioritize direct named-site lookups and common place-name variants.
+    search_queries = []
+    for site in site_names[:5]:
+        for region in region_names[:2]:
+            search_queries.append(f"{site}, {region}")
+        search_queries.append(site)
+        if "pompeii" in site.lower():
+            search_queries.extend(["Pompeii, Italy", "Archaeological Park of Pompeii, Pompei, Italy"])
+    for text in visible_text[:2]:
+        clean_text = _clean_place_name(text)
+        if clean_text:
+            search_queries.append(clean_text)
+    # Use concise visual descriptors only as lower-priority regional fallbacks.
+    for region in region_names[:2]:
+        if scene:
+            search_queries.append(f"{_clean_place_name(scene[0])}, {region}")
+        if landmarks:
+            search_queries.append(f"{_clean_place_name(landmarks[0])}, {region}")
+
+    search_queries = list(dict.fromkeys(" ".join(q.split())[:180] for q in search_queries if q.strip()))[:10]
     candidates = []
     seen = set()
     search_errors = []
+    query_results = []
     for query in search_queries:
         try:
-            for item in _nominatim_search(query, max_candidates):
+            found = _nominatim_search(query, max_candidates)
+            query_results.append({"query": query, "result_count": len(found)})
+            for item in found:
                 key = (round(item["latitude"], 4), round(item["longitude"], 4), item.get("display_name"))
                 if key not in seen:
                     seen.add(key)
@@ -366,8 +380,9 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
             search_errors.append(f"{query}: {type(exc).__name__}")
 
     visual_matches = []
-    # Wikimedia text search is corroborative only; it is not pixel-based reverse-image search.
-    commons_query = " ".join((sites[:2] or landmarks[:2] or distinctive[:1]) + regions[:1])[:200]
+    # Commons search is supplementary text search, not reverse-image matching.
+    commons_terms = site_names[:2] or landmarks[:2] or distinctive[:1]
+    commons_query = " ".join(commons_terms + region_names[:1])[:160]
     if commons_query:
         try:
             visual_matches = _commons_search(commons_query, min(max_candidates, 5))
@@ -379,6 +394,7 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
         "metadata": metadata,
         "visual_analysis": analysis,
         "candidate_search_queries": search_queries,
+        "candidate_query_results": query_results,
         "candidates": candidates[:max_candidates],
         "textual_visual_matches": visual_matches,
         "search_errors": search_errors,
