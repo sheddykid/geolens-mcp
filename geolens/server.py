@@ -122,8 +122,10 @@ def _gemini_vision(image: Image.Image, prompt: str) -> dict[str, Any]:
             "You are a cautious photo-geolocation analyst. Analyse only visible evidence. "
             "Do not guess an exact address. Return JSON with keys: scene_type, visible_text, landmarks, "
             "architecture, terrain_vegetation, climate_clues, transport_clues, distinctive_features, "
-            "candidate_regions (array of broad regions/countries with reasons), and uncertainty. "
-            "Never infer a person's identity or sensitive traits. " + prompt
+            "candidate_regions (array of broad regions/countries with reasons), candidate_sites "
+            "(array of 2-5 named plausible archaeological sites or landmarks, each with a short visual reason), "
+            "and uncertainty. Give candidate_sites only when supported by distinctive visible evidence; "
+            "otherwise return an empty array. Never infer a person's identity or sensitive traits. " + prompt
         )
         response = client.models.generate_content(
             model=GEMINI_MODEL,
@@ -304,35 +306,86 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
         }
 
     analysis = vision.get("analysis", {})
-    terms = []
-    for key in ("visible_text", "landmarks", "distinctive_features", "candidate_regions"):
-        value = analysis.get(key, [])
-        if isinstance(value, str):
-            terms.append(value)
-        elif isinstance(value, list):
-            for item in value:
-                terms.append(item if isinstance(item, str) else json.dumps(item, ensure_ascii=False))
 
+    def _strings(value: Any) -> list[str]:
+        if isinstance(value, str):
+            return [value.strip()] if value.strip() else []
+        if isinstance(value, list):
+            output = []
+            for entry in value:
+                if isinstance(entry, str) and entry.strip():
+                    output.append(entry.strip())
+                elif isinstance(entry, dict):
+                    # Prefer human-readable names; avoid sending serialized JSON blobs to geocoders.
+                    name = entry.get("name") or entry.get("site") or entry.get("landmark") or entry.get("region")
+                    reason = entry.get("reason") or entry.get("visual_reason")
+                    if name:
+                        output.append(f"{name}: {reason}" if reason else str(name))
+            return output
+        if isinstance(value, dict):
+            name = value.get("name") or value.get("region") or value.get("site")
+            return [str(name)] if name else []
+        return []
+
+    regions = _strings(analysis.get("candidate_regions"))
+    sites = _strings(analysis.get("candidate_sites"))
+    visible_text = _strings(analysis.get("visible_text"))
+    landmarks = _strings(analysis.get("landmarks"))
+    distinctive = _strings(analysis.get("distinctive_features"))
+    scene = _strings(analysis.get("scene_type"))
+
+    # Search named site hypotheses first, then combine visual descriptors with regional context.
+    search_queries = []
+    for site in sites[:5]:
+        for region in regions[:2]:
+            search_queries.append(f"{site} {region}")
+        search_queries.append(site)
+    for text in visible_text[:2]:
+        search_queries.append(text)
+    for region in regions[:2]:
+        if scene:
+            search_queries.append(f"{scene[0]} {region}")
+        if landmarks:
+            search_queries.append(f"{landmarks[0]} {region}")
+        if distinctive:
+            search_queries.append(f"{distinctive[0]} {region}")
+
+    # Deduplicate while preserving priority and cap public geocoder requests.
+    search_queries = list(dict.fromkeys(" ".join(q.split())[:240] for q in search_queries if q.strip()))[:8]
     candidates = []
     seen = set()
-    for term in terms[:8]:
+    search_errors = []
+    for query in search_queries:
         try:
-            for item in _nominatim_search(term, max_candidates):
+            for item in _nominatim_search(query, max_candidates):
                 key = (round(item["latitude"], 4), round(item["longitude"], 4), item.get("display_name"))
                 if key not in seen:
                     seen.add(key)
                     candidates.append(item)
+        except requests.RequestException as exc:
+            search_errors.append(f"{query}: {type(exc).__name__}")
+
+    visual_matches = []
+    # Wikimedia text search is corroborative only; it is not pixel-based reverse-image search.
+    commons_query = " ".join((sites[:2] or landmarks[:2] or distinctive[:1]) + regions[:1])[:200]
+    if commons_query:
+        try:
+            visual_matches = _commons_search(commons_query, min(max_candidates, 5))
         except requests.RequestException:
-            continue
+            pass
 
     return {
         "status": "candidates_found" if candidates else "insufficient_location_evidence",
         "metadata": metadata,
         "visual_analysis": analysis,
+        "candidate_search_queries": search_queries,
         "candidates": candidates[:max_candidates],
-        "confidence": "Unscored candidates: visual resemblance and geocoder results are not proof. Confirm against independent image/map evidence.",
+        "textual_visual_matches": visual_matches,
+        "search_errors": search_errors,
+        "confidence": "Unscored candidates: visual resemblance, text-search matches and geocoder results are not proof. Confirm against independent image/map evidence.",
         "limitations": [
-            "No free global pixel-level reverse-image-search API is included.",
+            "Wikimedia matches use text titles/descriptions, not pixel-level reverse-image search.",
+            "OpenStreetMap matches confirm mapped records, not that the photo was taken there.",
             "Indoor, generic and rural photos may not be uniquely locatable.",
             "Do not treat model-generated confidence as a statistical probability.",
         ],
