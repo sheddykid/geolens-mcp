@@ -17,8 +17,8 @@ This checklist separates implemented capabilities from external-release requirem
 
 ## Required live validation before inviting customers
 
-- [ ] Confirm latest Vercel production deployment is Ready.
-- [ ] Verify unauthenticated requests to `/api/admin` return 401.
+- [x] Confirm latest Vercel production deployment is Ready.
+- [x] Verify unauthenticated requests to `/api/admin` return 401; also verified `/api` and `/api/mcp` reject unauthenticated requests.
 - [ ] Verify owner/admin key can list keys and see only metadata, not hashes.
 - [ ] Create one temporary customer key through the HTTP API, verify it authenticates to MCP, then revoke it and verify it receives 401.
 - [ ] Verify a non-admin customer key receives 403 from `/api/admin`.
