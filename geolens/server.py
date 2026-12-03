@@ -210,6 +210,54 @@ def _commons_search(q: str, limit: int = 6) -> list[dict[str, Any]]:
     return results
 
 
+def _compare_commons_images(uploaded: Image.Image, matches: list[dict[str, Any]], limit: int = 3) -> dict[str, Any]:
+    """Compare the uploaded photo with a few Commons thumbnails using Gemini vision."""
+    if not GEMINI_API_KEY:
+        return {"available": False, "reason": "Gemini is not configured.", "comparisons": []}
+    references = []
+    for match in matches[:max(1, min(limit, 3))]:
+        url = match.get("thumbnail")
+        if not url:
+            continue
+        try:
+            response = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=12, stream=True)
+            response.raise_for_status()
+            content = response.raw.read(1_500_001)
+            if len(content) > 1_500_000:
+                continue
+            reference = Image.open(io.BytesIO(content)).convert("RGB")
+            reference.thumbnail((768, 768), Image.Resampling.LANCZOS)
+            references.append((match.get("title", "Untitled Commons image"), reference))
+        except (requests.RequestException, OSError, ValueError):
+            continue
+    if not references:
+        return {"available": True, "comparisons": [], "note": "No usable reference thumbnails were retrieved."}
+    try:
+        from google import genai
+        from google.genai import types
+
+        prompt = (
+            "Compare the first image (user photograph) with each following reference image. "
+            "Return JSON with key comparisons, an array containing reference_title, visual_similarity "
+            "(one of strong, moderate, weak, none), shared_visual_evidence, conflicting_evidence, "
+            "and limitations. Compare only visible architecture, geometry, object arrangement, signs, "
+            "and scene details. Do not infer that images show the same place from a shared broad theme. "
+            "Do not provide coordinates or claim identity without distinctive matching details."
+        )
+        contents: list[Any] = [prompt, _gemini_ready_image(uploaded)]
+        for title, reference in references:
+            contents.extend([f"REFERENCE IMAGE: {title}", reference])
+        client = genai.Client(api_key=GEMINI_API_KEY)
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=contents,
+            config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.1),
+        )
+        return {"available": True, "model": GEMINI_MODEL, **json.loads(response.text)}
+    except Exception as exc:
+        return {"available": False, "reason": f"Visual comparison failed: {type(exc).__name__}: {exc}", "comparisons": []}
+
+
 @mcp.tool()
 def extract_image_metadata(image_base64: str) -> dict[str, Any]:
     """Extract image dimensions, basic camera metadata and embedded GPS coordinates. Pass base64 image bytes (data URL prefix optional)."""
@@ -403,6 +451,10 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
         except requests.RequestException:
             pass
 
+    image_comparison = _compare_commons_images(image, visual_matches, limit=3) if visual_matches else {
+        "available": True, "comparisons": [], "note": "No Commons reference images were found."
+    }
+
     return {
         "status": "candidates_found" if candidates else "insufficient_location_evidence",
         "metadata": metadata,
@@ -411,6 +463,7 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
         "candidate_query_results": query_results,
         "candidates": candidates[:max_candidates],
         "textual_visual_matches": visual_matches,
+        "visual_image_comparison": image_comparison,
         "search_errors": search_errors,
         "confidence": "Unscored candidates: visual resemblance, text-search matches and geocoder results are not proof. Confirm against independent image/map evidence.",
         "limitations": [
