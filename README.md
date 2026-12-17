@@ -32,13 +32,15 @@ API keys are authenticated and rate-limited through the private Supabase backend
 
 ### API key management
 
-Customer keys are provisioned by an administrator. The administrator-only endpoint is:
+Customers can create an account at `https://geolens-mcp.vercel.app/dashboard/` to create, list, and revoke their own free-plan API keys and review usage. A newly created raw key is shown once; store it securely. Paid plans and billing are not enabled.
+
+The separate administrator-only endpoint is:
 
 ```
 https://geolens-mcp.vercel.app/api/admin
 ```
 
-It supports listing key metadata, issuing a customer key (returned once), and revoking a customer key. It requires an active `admin`-plan GeoLens key; ordinary customer keys are denied. This is an operator API, not a public signup or customer dashboard.
+It supports listing key metadata, issuing a customer key (returned once), and revoking a customer key. It requires an active `admin`-plan GeoLens key; ordinary customer keys are denied. This is an operator API and must never be called from public browser code. The customer dashboard uses a separate authenticated Supabase Edge Function.
 
 See [API access and client setup](docs/API_ACCESS.md) for request examples, defaults, and onboarding instructions. See [launch readiness](docs/LAUNCH_READINESS.md) for remaining external-release work.
 
