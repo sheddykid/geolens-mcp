@@ -469,9 +469,20 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
                 "Ercolano, Campania, Italy",
                 "Archaeological Park of Herculaneum, Ercolano, Italy",
             ])
-    for text in visible_text[:2]:
+    # Visible text is often a watermark, logo, or unrelated overlay. Only use
+    # text that resembles a geographic address/sign; never geocode a domain watermark.
+    for text in visible_text[:4]:
         clean_text = _clean_place_name(text)
-        if clean_text:
+        lower_text = clean_text.lower()
+        is_watermark = (
+            "." in lower_text
+            or any(term in lower_text for term in ("watermark", "copyright", "©", "3d render"))
+        )
+        has_geo_context = any(term in lower_text for term in (
+            "street", "st.", "road", " avenue", " square", "bridge", "station",
+            "museum", "airport", "hotel", "church", "temple", "castle"
+        ))
+        if clean_text and not is_watermark and has_geo_context:
             search_queries.append(clean_text)
     for region in region_names[:2]:
         if scene:
@@ -497,36 +508,26 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
             search_errors.append(f"{query}: {type(exc).__name__}")
 
     visual_matches = []
-    # Progressively broaden Commons text searches. A named-site phrase can be too specific
-    # for Commons titles, so retry with the short place name and generic scene terms.
-    # These are text-retrieved references, not reverse-image matches.
-    commons_terms = site_names[:2] or landmarks[:2] or distinctive[:1]
+    # Retrieve references only from the actual named site/landmark candidates.
+    # Do not invent architecture-era or scene-type queries (e.g. Roman ruins)
+    # when the image analysis identified a different landmark.
+    commons_entities = list(dict.fromkeys(
+        name for name in (site_names[:3] + landmarks[:3])
+        if name and len(name) >= 3
+    ))
     commons_queries = []
-    for site in commons_terms:
-        short_site = re.sub(
-            r"\\b(archaeological park|archaeological site|national park)\\b", "", site,
-            flags=re.IGNORECASE,
-        )
-        short_site = " ".join(short_site.split()).strip(" ,")
-        for term in (site, short_site):
-            if term:
-                commons_queries.extend([
-                    f"{term} street",
-                    f"{term} ruins",
-                    f"{term} ancient Roman street",
-                ])
-    if region_names:
-        commons_queries.extend([
-            f"ancient Roman street {region_names[0]}",
-            f"Roman ruins street Campania Italy",
-        ])
-    if not commons_queries:
-        commons_queries.extend(["ancient Roman street ruins", "Roman archaeological site street"])
-    commons_queries = list(dict.fromkeys(q[:160] for q in commons_queries if q.strip()))
+    for entity in commons_entities:
+        commons_queries.append(entity)
+        if region_names:
+            commons_queries.append(f"{entity} {region_names[0]}")
+    commons_queries = list(dict.fromkeys(
+        " ".join(q.split())[:160] for q in commons_queries if q.strip()
+    ))[:6]
+
     seen_commons = set()
     commons_query_results = []
     commons_search_errors = []
-    for commons_query in commons_queries[:8]:
+    for commons_query in commons_queries:
         try:
             found = _commons_search(commons_query, 6)
             commons_query_results.append({
@@ -563,6 +564,31 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
         "commons_search_errors": commons_search_errors,
         "visual_image_comparison": image_comparison,
         "search_errors": search_errors,
+        "evidence_assessment": {
+            "visual_identification": {
+                "status": "model_identified_candidates" if site_names else "no_named_site_identified",
+                "basis": "Gemini visual analysis of the uploaded image",
+                "note": "A plausible visual identification is not proof of the image's capture location."
+            },
+            "geographic_verification": {
+                "status": "mapped_records_found" if candidates else "no_mapped_records_found",
+                "basis": "OpenStreetMap geocoder records",
+                "note": "Multiple nearby OSM elements may describe the same physical landmark and are not independent confirmations."
+            },
+            "reference_image_verification": {
+                "status": (
+                    "visual_references_compared"
+                    if image_comparison.get("available") and image_comparison.get("references_compared", 0) > 0
+                    else "not_independently_verified"
+                ),
+                "references_retrieved": image_comparison.get("references_compared", 0),
+                "note": "Text search results alone do not count as visual verification."
+            },
+            "capture_location": {
+                "status": "exif_gps_available" if metadata.get("gps") else "not_established",
+                "note": "A landmark match does not establish the photographer's position or camera direction."
+            }
+        },
         "confidence": "Unscored candidates: visual resemblance, text-search matches and geocoder results are not proof. Confirm against independent image/map evidence.",
         "limitations": [
             "Wikimedia matches use text titles/descriptions, not pixel-level reverse-image search.",
