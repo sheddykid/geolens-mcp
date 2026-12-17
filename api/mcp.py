@@ -74,51 +74,55 @@ class CustomerAPIKeyAuth:
 
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
         authorization = headers.get(b"authorization", b"").decode("latin-1")
-        scheme, _, raw_key = authorization.partition(" ")
-        if scheme.lower() != "bearer" or not raw_key.strip():
-            for message in _response(
-                401, "A valid GeoLens API key is required",
-                [(b"www-authenticate", b"Bearer")],
-            ):
+        scheme, _, bearer = authorization.partition(" ")
+        challenge = b'Bearer resource_metadata="https://geolens-mcp.vercel.app/.well-known/oauth-protected-resource/api/mcp"'
+        if scheme.lower() != "bearer" or not bearer.strip():
+            for message in _response(401, "A GeoLens API key or OAuth access token is required", [(b"www-authenticate", challenge)]):
                 await send(message)
             return
 
-        api_key = raw_key.strip()
-        key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
-
+        credential = bearer.strip()
+        api_key_id = None
         try:
-            auth_rows = await asyncio.to_thread(
-                _rpc, "geolens_authenticate_api_key", {"p_key_hash": key_hash}
-            )
-            if not isinstance(auth_rows, list) or not auth_rows:
-                for message in _response(
-                    401, "Invalid, expired, or revoked GeoLens API key",
-                    [(b"www-authenticate", b"Bearer")],
-                ):
-                    await send(message)
-                return
-
-            key_record = auth_rows[0]
-            api_key_id = key_record["api_key_id"]
-            limits = await asyncio.to_thread(
-                _rpc,
-                "geolens_check_api_key_limits",
-                {
+            key_hash = hashlib.sha256(credential.encode("utf-8")).hexdigest()
+            auth_rows = await asyncio.to_thread(_rpc, "geolens_authenticate_api_key", {"p_key_hash": key_hash})
+            if isinstance(auth_rows, list) and auth_rows:
+                key_record = auth_rows[0]
+                api_key_id = key_record["api_key_id"]
+                limits = await asyncio.to_thread(_rpc, "geolens_check_api_key_limits", {
                     "p_api_key_id": api_key_id,
                     "p_requests_per_minute": int(key_record["requests_per_minute"]),
                     "p_requests_per_day": int(key_record["requests_per_day"]),
-                },
-            )
-            if not isinstance(limits, list) or not limits or not limits[0].get("allowed"):
-                for message in _response(
-                    429,
-                    "GeoLens API rate limit exceeded",
-                    [(b"retry-after", b"60")],
-                ):
-                    await send(message)
-                return
+                })
+                if not isinstance(limits, list) or not limits or not limits[0].get("allowed"):
+                    for message in _response(429, "GeoLens API rate limit exceeded", [(b"retry-after", b"60")]):
+                        await send(message)
+                    return
+            else:
+                # Validate OAuth tokens with Supabase Auth; never trust decoded, unsigned claims.
+                publishable_key = os.getenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_PoRazFv6RBZoN5ZSYOo5PA_aUsoIj4i")
+                def validate_oauth_token():
+                    response = requests.get(
+                        f"{_SUPABASE_URL}/auth/v1/user",
+                        headers={"apikey": publishable_key, "Authorization": f"Bearer {credential}"},
+                        timeout=8,
+                    )
+                    if response.status_code == 401:
+                        return None
+                    response.raise_for_status()
+                    user = response.json()
+                    return user if isinstance(user, dict) and user.get("id") else None
+                oauth_user = await asyncio.to_thread(validate_oauth_token)
+                if not oauth_user:
+                    for message in _response(401, "Invalid or expired GeoLens OAuth access token", [(b"www-authenticate", challenge)]):
+                        await send(message)
+                    return
+        except requests.RequestException:
+            for message in _response(503, "GeoLens authentication service is temporarily unavailable"):
+                await send(message)
+            return
         except Exception:
-            # Fail closed: never allow unmetered requests if the auth database is unavailable.
+            # Fail closed if either authentication backend is unavailable.
             for message in _response(503, "GeoLens authentication service is temporarily unavailable"):
                 await send(message)
             return
