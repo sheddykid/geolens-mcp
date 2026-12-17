@@ -1,0 +1,43 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#090e1b"><title>GeoLens Dashboard</title><style>
+:root{color-scheme:dark;--bg:#090e1b;--panel:#111c30;--line:#293851;--muted:#9eafc5;--text:#edf4ff;--cyan:#6ee7e0;--red:#ff9b9b}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0%,#152b49,transparent 40%),var(--bg);color:var(--text);font:15px/1.6 system-ui,sans-serif}.wrap{max-width:1000px;margin:auto;padding:24px}.nav{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #ffffff18;padding:16px 24px}.brand{font-weight:800;font-size:20px;text-decoration:none;color:white}.brand b{color:var(--cyan)}a{color:var(--cyan)}button,input{font:inherit}button{background:var(--cyan);color:#06131c;border:0;border-radius:9px;padding:10px 15px;font-weight:750;cursor:pointer}button.secondary{background:#1a2940;color:white;border:1px solid var(--line)}button.danger{background:#4a202a;color:#ffd5d5}input{width:100%;background:#080f1d;border:1px solid var(--line);border-radius:9px;padding:12px;color:white;margin:5px 0 14px}.card{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:20px;margin:14px 0}.hidden{display:none!important}.muted{color:var(--muted)}.row{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.metric{font-size:28px;font-weight:800}.small{font-size:12px;color:var(--muted)}.key{font-family:ui-monospace,monospace;overflow-wrap:anywhere;color:var(--cyan)}.notice{padding:12px;border:1px solid #6b5830;background:#392e181c;border-radius:10px;color:#e9d6a8}.error{color:var(--red)}.tabs{display:flex;gap:10px;flex-wrap:wrap}.keyrow{border-top:1px solid var(--line);padding:14px 0}.footer{padding:30px 0;color:var(--muted);font-size:13px}@media(max-width:700px){.grid{grid-template-columns:repeat(2,1fr)}.wrap{padding:16px}}
+</style></head><body>
+<header class="nav"><a class="brand" href="/">Geo<b>Lens</b></a><div class="tabs"><a href="/docs/">API docs</a><a href="/terms/">Terms</a><a href="/privacy/">Privacy</a></div></header>
+<main class="wrap">
+<section id="auth" class="card" style="max-width:480px;margin:55px auto"><h1>Customer access</h1><p class="muted">Sign in or create an account to manage your GeoLens API keys and usage.</p><label>Email</label><input id="email" type="email" autocomplete="email" placeholder="you@example.com"><label>Password</label><input id="password" type="password" autocomplete="current-password" minlength="8" placeholder="At least 8 characters"><div class="tabs"><button id="signin">Sign in</button><button id="signup" class="secondary">Create account</button></div><p id="authmsg" class="small" aria-live="polite"></p><p class="small">Email confirmation may be required before your first sign-in.</p></section>
+<section id="dashboard" class="hidden"><div class="row"><div><div class="small">CUSTOMER DASHBOARD</div><h1>Overview</h1><p id="who" class="muted"></p></div><button id="signout" class="secondary">Sign out</button></div>
+<div class="notice">Free access is currently enabled. Payments and paid plans are not active. Each new key has a default allowance of 10 requests/minute and 500 requests/day.</div>
+<div class="grid"><div class="card"><div class="small">Requests today</div><div id="today" class="metric">—</div></div><div class="card"><div class="small">Last 30 days</div><div id="month" class="metric">—</div></div><div class="card"><div class="small">Successful</div><div id="success" class="metric">—</div></div><div class="card"><div class="small">Errors</div><div id="errors" class="metric">—</div></div></div>
+<div class="card"><div class="row"><div><h2>API keys</h2><p class="muted">Keys are displayed only once when created. Store them securely.</p></div><button id="create">Create API key</button></div><div id="newkey" class="hidden notice"><strong>Copy your new API key now</strong><p id="rawkey" class="key"></p><button id="copy" class="secondary">Copy key</button></div><div id="keys"></div></div>
+<div class="card"><h2>Usage activity</h2><p class="muted">Daily request totals over the last 30 days.</p><div id="daily" class="small">Loading usage…</div></div>
+<div class="card"><h2>Need help?</h2><p class="muted">Report an issue or ask for assistance through the project support tracker.</p><a href="https://github.com/sheddykid/geolens-mcp/issues">GeoLens support on GitHub ↗</a></div>
+</section><p id="globalmsg" class="small" aria-live="polite"></p>
+<footer class="footer">© 2026 GeoLens · <a href="/terms/">Terms</a> · <a href="/privacy/">Privacy</a> · <a href="https://github.com/sheddykid/geolens-mcp/issues">Support</a></footer>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.0"></script><script>
+const SUPABASE_URL="https://vlripavmzyrfrsnqkyzg.supabase.co";
+const SUPABASE_KEY="sb_publishable_PoRazFv6RBZoN5ZSYOo5PA_aUsoIj4i";
+const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const $=id=>document.getElementById(id);
+function message(id,text,isError=false){$(id).textContent=text;$(id).className=isError?"error":"small"}
+async function refresh(){
+ const {data:{session}}=await sb.auth.getSession();
+ $("auth").classList.toggle("hidden",!!session);$("dashboard").classList.toggle("hidden",!session);
+ if(!session)return;
+ $("who").textContent=session.user.email||"Signed in";
+ const [u,k]=await Promise.all([sb.functions.invoke("customer-dashboard",{body:{action:"usage"}}),sb.functions.invoke("customer-dashboard",{body:{action:"list_keys"}})]);
+ if(u.error||k.error){message("globalmsg","Dashboard service unavailable. Refresh and try again.",true);return}
+ const usage=u.data.usage||{};
+ $("today").textContent=usage.requests_today??0;$("month").textContent=usage.requests_last_30_days??0;$("success").textContent=usage.successful_requests??0;$("errors").textContent=usage.error_requests??0;
+ $("daily").textContent=(usage.daily||[]).map(x=>x.day+": "+x.requests+" requests").join(" · ")||"No usage recorded yet.";
+ const keys=k.data.keys||[];
+ $("keys").innerHTML=keys.length?keys.map(x=>'<div class="keyrow row"><div><strong>'+escapeHtml(x.owner_label||"API key")+'</strong><div class="key">'+escapeHtml(x.key_prefix)+'••••••</div><div class="small">'+escapeHtml(x.plan)+' · '+escapeHtml(x.status)+' · '+x.requests_per_minute+'/min · '+x.requests_per_day+'/day</div></div>'+(x.status==="active"?'<button class="danger" data-revoke="'+x.id+'">Revoke</button>':'<span class="small">Inactive</span>')+'</div>').join(""):'<p class="muted">No API keys yet. Create one to connect your MCP client.</p>';
+ document.querySelectorAll("[data-revoke]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Revoke this key? Existing clients using it will stop working."))return;const {error}=await sb.functions.invoke("customer-dashboard",{body:{action:"revoke_key",key_id:b.dataset.revoke}});message("globalmsg",error?"Could not revoke key.":"API key revoked.",!!error);refresh()}));
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+$("signin").onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:$("email").value,password:$("password").value});message("authmsg",error?.message||"Signed in.",!!error);if(!error)refresh()};
+$("signup").onclick=async()=>{const {data,error}=await sb.auth.signUp({email:$("email").value,password:$("password").value});message("authmsg",error?.message||(data.session?"Account created.":"Check your email to confirm your account."),!!error);if(!error&&data.session)refresh()};
+$("signout").onclick=async()=>{await sb.auth.signOut();refresh()};
+$("create").onclick=async()=>{const label=prompt("Name this API key (e.g. My laptop):","My API key");if(label===null)return;const {data,error}=await sb.functions.invoke("customer-dashboard",{body:{action:"create_key",label}});if(error){message("globalmsg","Could not create API key. Check your session and try again.",true);return}$("rawkey").textContent=data.key;$("newkey").classList.remove("hidden");message("globalmsg","API key created. Copy it now; it cannot be displayed again.");refresh()};
+$("copy").onclick=async()=>{await navigator.clipboard.writeText($("rawkey").textContent);message("globalmsg","API key copied.")};
+sb.auth.onAuthStateChange(()=>refresh());refresh();
+</script></body></html>
