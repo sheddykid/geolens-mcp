@@ -577,3 +577,33 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
 if __name__ == "__main__":
     transport = os.getenv("MCP_TRANSPORT", "streamable-http")
     mcp.run(transport=transport)
+
+
+@mcp.tool()
+def locate_uploaded_image(signed_image_url: str, context: str = "", max_candidates: int = 5) -> dict[str, Any]:
+    """Analyse an image uploaded to the private GeoLens upload page. Pass its temporary signed image URL; URLs expire after 15 minutes."""
+    from urllib.parse import urlparse
+    parsed = urlparse(signed_image_url)
+    expected_host = urlparse(os.getenv("SUPABASE_URL", "https://vlripavmzyrfrsnqkyzg.supabase.co")).netloc
+    if parsed.scheme != "https" or parsed.netloc != expected_host:
+        raise ValueError("Only temporary GeoLens private-storage image URLs are accepted")
+    if not parsed.path.startswith("/storage/v1/object/sign/geolens-uploads/") or not parsed.query:
+        raise ValueError("URL is not a signed image from the GeoLens private upload bucket")
+    response = requests.get(signed_image_url, timeout=20, stream=True)
+    response.raise_for_status()
+    content_type = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
+    if content_type not in ("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"):
+        raise ValueError("Uploaded file must be a supported image")
+    chunks = []
+    total = 0
+    for chunk in response.iter_content(65536):
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > min(MAX_IMAGE_BYTES, 3 * 1024 * 1024):
+            raise ValueError("Uploaded image exceeds the 3 MB limit")
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    if not data:
+        raise ValueError("Uploaded image is empty")
+    return locate_image(base64.b64encode(data).decode("ascii"), context, max_candidates)
