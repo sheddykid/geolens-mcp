@@ -32,9 +32,9 @@ This checklist separates implemented capabilities from external-release requirem
 
 ## Scale and commercial readiness
 
-- [ ] Build customer identity and self-service signup only after deciding the identity-verification model.
-- [ ] Build a customer dashboard for usage and key management.
-- [ ] Add secure self-service rotation/revocation.
+- [x] Customer identity and self-service signup implemented through Supabase Auth with email confirmation controlled by project settings.
+- [x] Customer dashboard supports usage summaries, key creation, key listing and revocation.
+- [x] Customer-owned key revocation is scoped to the authenticated account.
 - [ ] Establish plan limits from measured Gemini, Vercel, Supabase, and geocoding costs.
 - [ ] Add billing only after pricing, taxes, refunds, support, and terms are defined.
 - [ ] Migrate the backend from the legacy Supabase `service_role` key to the newer secret-key model before Supabase's announced early-2027 deprecation.
