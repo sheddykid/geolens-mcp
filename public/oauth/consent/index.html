@@ -6,13 +6,14 @@
 <div id="login"><label for="email">Email</label><input id="email" type="email" autocomplete="username"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password"><div class="actions"><button id="signin">Sign in</button></div><p class="small">Use your existing GeoLens dashboard credentials. This page never asks for your Google password.</p></div>
 <div id="approval" class="hidden"><div class="notice"><strong id="client">Connected application</strong><p id="details" class="muted"></p><div id="scopes" class="small"></div></div><p>Approving lets this application call GeoLens photo-location tools using your account. You can disconnect it later in your Google Connected Apps settings.</p><div class="actions"><button id="approve">Approve access</button><button id="deny" class="secondary">Deny</button></div></div>
 <p id="status" class="small" role="status" aria-live="polite"></p></section></main>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.0"></script><script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.108.2"></script><script>
 const sb=window.supabase.createClient("https://vlripavmzyrfrsnqkyzg.supabase.co","sb_publishable_PoRazFv6RBZoN5ZSYOo5PA_aUsoIj4i");
 const $=id=>document.getElementById(id);const params=new URLSearchParams(location.search);const authorizationId=params.get("authorization_id");
 let authId=authorizationId;
 function status(s,bad=false){$("status").textContent=s;$("status").className=bad?"small error":"small"}
 async function showApproval(){
  if(!authId){status("Missing authorization request. Start the connection again from Gemini.",true);return}
+ if(!sb.auth.oauth || typeof sb.auth.oauth.getAuthorizationDetails!=="function"){status("OAuth authorization methods are unavailable in the loaded Supabase client. Reload this page; if this persists, contact GeoLens support.",true);return}
  const {data,error}=await sb.auth.oauth.getAuthorizationDetails(authId);
  if(error||!data){status(error?.message||"Could not load authorization details.",true);return}
  if(!("authorization_id" in data)){if(data.redirect_url)location.assign(data.redirect_url);return}
@@ -27,7 +28,7 @@ async function sync(){
  if(session){await showApproval()}else{$("login").classList.remove("hidden");$("approval").classList.add("hidden")}
 }
 $("signin").onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:$("email").value,password:$("password").value});if(error){status(error.message,true);return}status("Signed in. Loading approval details…");await sync()};
-$("approve").onclick=async()=>{const b=$("approve");b.disabled=true;const {data,error}=await sb.auth.oauth.approveAuthorization(authId);if(error){b.disabled=false;status(error.message,true);return}if(data?.redirect_url){location.assign(data.redirect_url)}else{status("Authorization approved, but no redirect URL was returned.",true);b.disabled=false}};
-$("deny").onclick=async()=>{const b=$("deny");b.disabled=true;const {data,error}=await sb.auth.oauth.denyAuthorization(authId);if(error){b.disabled=false;status(error.message,true);return}if(data?.redirect_url)location.assign(data.redirect_url);else status("Authorization denied. You may close this page.")};
+$("approve").onclick=async()=>{const b=$("approve");b.disabled=true;const {data,error}=await sb.auth.oauth.approveAuthorization(authId,{skipBrowserRedirect:true});if(error){b.disabled=false;status(error.message,true);return}if(data?.redirect_url){location.assign(data.redirect_url)}else{status("Authorization approved, but no redirect URL was returned.",true);b.disabled=false}};
+$("deny").onclick=async()=>{const b=$("deny");b.disabled=true;const {data,error}=await sb.auth.oauth.denyAuthorization(authId,{skipBrowserRedirect:true});if(error){b.disabled=false;status(error.message,true);return}if(data?.redirect_url)location.assign(data.redirect_url);else status("Authorization denied. You may close this page.")};
 sb.auth.onAuthStateChange((_event,session)=>{if(session)window.setTimeout(()=>sync().catch(e=>status(e.message,true)),0)});sync().catch(e=>status(e.message,true));
 </script></body></html>
