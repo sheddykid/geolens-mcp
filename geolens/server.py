@@ -444,8 +444,8 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
 
     # Remove explanatory text if a model returns "place: reason".
     def _clean_place_name(value: str) -> str:
-        value = re.split(r"\\s*[:—–]\\s*", value, maxsplit=1)[0]
-        value = re.sub(r"\\s*\\([^)]*\\)\\s*$", "", value)
+        value = re.split(r"\s*[:—–]\\s*", value, maxsplit=1)[0]
+        value = re.sub(r"\s*\\([^)]*\)\s*$", "", value)
         return " ".join(value.split()).strip(" ,.;")
 
     site_names = list(dict.fromkeys(_clean_place_name(x) for x in sites if _clean_place_name(x)))
