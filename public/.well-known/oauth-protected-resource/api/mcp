@@ -1,0 +1,15 @@
+{
+  "resource": "https://geolens-mcp.vercel.app/api/mcp",
+  "authorization_servers": [
+    "https://vlripavmzyrfrsnqkyzg.supabase.co/auth/v1"
+  ],
+  "scopes_supported": [
+    "openid",
+    "email",
+    "profile"
+  ],
+  "bearer_methods_supported": [
+    "header"
+  ],
+  "resource_documentation": "https://geolens-mcp.vercel.app/docs/"
+}
