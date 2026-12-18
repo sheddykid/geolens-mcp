@@ -1,39 +1,62 @@
 # GeoLens API access and client setup
 
-## Hosted endpoint
+## Hosted MCP endpoint
 
-MCP Streamable HTTP endpoint:
+Use the Streamable HTTP endpoint:
 
 `https://geolens-mcp.vercel.app/api/mcp`
 
-The Vercel deployment intentionally rejects long-lived GET-based SSE streams with HTTP 405; MCP clients should use POST request/response transport.
+The hosted service supports POST-based MCP Streamable HTTP requests. GET-based SSE streams are not supported and return HTTP 405.
 
-## Customer authentication
+## Choose an authentication method
 
-Every hosted MCP HTTP request must include:
+GeoLens supports two separate authentication paths:
+
+1. **GeoLens API key** — use this for MCP clients where you manually configure an Authorization header.
+2. **Supabase OAuth** — use this for clients, including the Gemini custom MCP connector, that support the OAuth authorization flow. Sign in with your existing GeoLens dashboard account and approve access when prompted.
+
+Both credential types are accepted as bearer tokens:
 
 ```http
-Authorization: Bearer YOUR_GEOLENS_API_KEY
+Authorization: Bearer YOUR_API_KEY_OR_OAUTH_ACCESS_TOKEN
 ```
 
-The gateway accepts issued GeoLens API keys or valid Supabase OAuth access tokens. API keys receive shared per-key minute/day limits. OAuth accounts receive shared account-level limits of 10 requests/minute and 500/day, with usage recorded against the authenticated Supabase user. Authentication and quota checks fail closed if Supabase is unavailable.
+API keys are checked against their individual limits. OAuth requests are checked against account-level limits of 10 requests per minute and 500 per day. Usage is recorded against the API key or authenticated Supabase account, respectively. Quota checks and authentication fail closed if Supabase is unavailable.
 
 | HTTP status | Meaning |
 | --- | --- |
-| 401 | Missing, invalid, expired, or revoked API key. |
+| 401 | Missing, invalid, expired, or revoked API key/OAuth access token. |
+| 403 | Authenticated customer key attempted an administrator-only action. |
 | 429 | API-key or OAuth-account request limit exceeded. |
 | 503 | Authentication backend is not configured or temporarily unavailable. |
-| 405 | GET-based SSE is not supported; use POST transport. |
+| 405 | Unsupported GET-based SSE request; use POST Streamable HTTP. |
 
-Do not paste keys into prompts, commit them to source control, expose them in browser code, or include them in logs.
+Never paste credentials into prompts, commit them to source control, expose them in browser code, or include them in logs.
 
-## Administrator API-key management
+## Customer dashboard
 
-The administrator-only management endpoint is:
+The customer dashboard is available at:
+
+`https://geolens-mcp.vercel.app/dashboard/`
+
+Sign in with the GeoLens account you use for OAuth authorization. The dashboard supports:
+
+- Viewing account usage.
+- Creating customer API keys.
+- Listing your own keys.
+- Revoking your own keys.
+
+A newly created API key is shown once. Copy it immediately into a secure password manager or your MCP client's secret store. The raw key cannot be retrieved later; revoke a lost key and create a replacement.
+
+The dashboard is the normal self-service path for customers. You do not need an administrator API key to manage your own customer keys there.
+
+## Administrator-only API
+
+The administrator management endpoint is:
 
 `https://geolens-mcp.vercel.app/api/admin`
 
-All requests require an active API key whose plan is `admin`. Customer keys receive HTTP 403. This endpoint is intended for trusted server-side operator use; never call it directly from browser code or expose the administrator key in a website.
+This endpoint is for trusted server-side operators only. It requires an active API key whose plan is `admin`. Customer keys receive HTTP 403. Never call this endpoint from browser code or expose an administrator key in a website.
 
 ### List issued keys
 
@@ -65,7 +88,7 @@ Optional fields:
 
 Defaults are 10 requests/minute and 500/day for `free`, and 60/minute and 10,000/day for `pro`. Limits must be positive and cannot exceed 600/minute or 100,000/day. Customer keys cannot be created with the `admin` plan.
 
-The response contains the raw key exactly once. Copy it immediately into a secure password manager or the customer's secret store. The database stores only its SHA-256 hash; the raw key cannot be retrieved later. If it is lost, revoke it and create a replacement.
+The response contains the raw key exactly once. Deliver it through a secure channel and ask the customer to store it securely.
 
 ### Revoke a customer key
 
@@ -81,47 +104,45 @@ Content-Type: application/json
 
 Revocation takes effect on subsequent authenticated requests. Administrator-plan keys cannot be revoked through this endpoint, preventing accidental lockout.
 
-### Example operator request (PowerShell)
+## Onboarding workflows
 
-Set the admin key in a protected environment variable first; do not hard-code it in a script committed to Git:
+### Self-service customer
 
-```powershell
-$headers = @{ Authorization = "Bearer $env:GEOLENS_API_KEY" }
-Invoke-RestMethod -Method Get -Uri "https://geolens-mcp.vercel.app/api/admin" -Headers $headers
-```
+1. Open the customer dashboard and sign in.
+2. Create an API key and copy it immediately.
+3. In the MCP host, add the GeoLens Streamable HTTP endpoint.
+4. Configure the header as `Authorization: Bearer <your key>`, using the host's secret store.
+5. Initialize the MCP connection and confirm that the GeoLens tools are listed.
+6. Return to the dashboard to review usage or revoke the key when necessary.
 
-To create a key:
+### Gemini OAuth connector
 
-```powershell
-$body = @{ owner_label = "Example customer"; plan = "free" } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri "https://geolens-mcp.vercel.app/api/admin" -Headers $headers -ContentType "application/json" -Body $body
-```
+1. In Gemini, add GeoLens as a custom MCP server using the hosted endpoint.
+2. Complete the OAuth sign-in using your existing GeoLens dashboard account.
+3. Review and approve the requested access.
+4. Gemini should then use the OAuth connection; do not manually paste an API key into the OAuth flow.
 
-Treat the returned `key` field as a secret. Do not paste the response into chat or save it in a public file.
+### Operator-provisioned customer
 
-## Customer onboarding: current process
-
-GeoLens now supports administrator-issued customer keys, listing key metadata, and revoking keys. The customer dashboard supports Supabase Auth sign-in, usage summaries, API-key creation, listing, and revocation. Billing is not implemented; customer key management is available through the dashboard rather than public administrator endpoints.
-
-Recommended operator workflow:
+Use the administrator API only when an operator needs to issue a key on a customer's behalf:
 
 1. Confirm the customer's intended use and expected request volume.
-2. Use the administrator API to issue a unique key and choose the appropriate plan/limits.
+2. Issue a unique key and choose the appropriate plan/limits.
 3. Deliver the raw key once through a secure channel.
-4. Ask the customer to store it in their MCP client's secret/header configuration.
-5. Verify a successful MCP initialize/list-tools exchange using that customer's key.
+4. Have the customer configure it in their MCP client's secret/header settings.
+5. Verify a successful MCP initialize/list-tools exchange.
 6. Monitor request/error counts and last-used time through the administrator API.
 7. Revoke and replace compromised or lost keys.
 
 ## Client configuration
 
-In the MCP host's server configuration, set:
+For an API-key-based MCP client, configure:
 
-- URL: `https://geolens-mcp.vercel.app/api/mcp`
-- Transport: Streamable HTTP
-- Header: `Authorization: Bearer <issued key>`
+- **URL:** `https://geolens-mcp.vercel.app/api/mcp`
+- **Transport:** Streamable HTTP
+- **Header:** `Authorization: Bearer <issued key>`
 
-Configuration syntax varies by host and version. Follow the host's current documentation and use its supported secret store.
+For OAuth-capable clients, select the OAuth sign-in flow instead of manually supplying a bearer token. Configuration screens vary by host and version; use the host's supported secret store and current client instructions.
 
 ## Operator environment
 
@@ -141,7 +162,8 @@ Supabase has announced deprecation of legacy `service_role` API keys in early 20
 ## Pre-customer release checklist
 
 - [ ] Confirm production deployment is Ready and both endpoints are reachable.
-- [ ] Test missing, malformed, revoked, expired, and rate-limited keys.
+- [ ] Test missing, malformed, revoked, expired, and rate-limited API keys and OAuth tokens.
+- [ ] Test dashboard key creation, listing, and revocation using a normal customer account.
 - [ ] Test administrator list/create/revoke with the owner key.
 - [ ] Verify a non-admin customer key receives 403 from the admin endpoint.
 - [ ] Verify API-key and OAuth-account minute/day quotas are enforced across concurrent serverless instances.
@@ -151,11 +173,9 @@ Supabase has announced deprecation of legacy `service_role` API keys in early 20
 - [ ] Replace public Nominatim before sustained high-volume traffic.
 - [ ] Document commercial terms before advertising paid plans.
 
-## Product gaps before self-service launch
+## Remaining product gaps
 
-1. Customer identity/account model and verified contact channel.
-2. Customer dashboard for usage and key management.
-3. Self-service key rotation/revocation with appropriate authentication.
-4. Billing/payment integration if paid plans are offered.
-5. Published privacy policy, retention schedule, and acceptable-use policy.
-6. Operational monitoring, alerting, support, and incident-response procedures.
+1. Billing/payment integration if paid plans are offered.
+2. Published privacy policy, retention schedule, and acceptable-use policy review.
+3. Operational monitoring, alerting, support, and incident-response procedures.
+4. Customer-facing documentation for limits, support, and service availability.
