@@ -16,12 +16,12 @@ Every hosted MCP HTTP request must include:
 Authorization: Bearer YOUR_GEOLENS_API_KEY
 ```
 
-The gateway hashes the presented key with SHA-256, authenticates it against the private Supabase schema, checks per-key request limits, and records usage telemetry. Authentication fails closed if Supabase is unavailable.
+The gateway accepts issued GeoLens API keys or valid Supabase OAuth access tokens. API keys receive shared per-key minute/day limits. OAuth accounts receive shared account-level limits of 10 requests/minute and 500/day, with usage recorded against the authenticated Supabase user. Authentication and quota checks fail closed if Supabase is unavailable.
 
 | HTTP status | Meaning |
 | --- | --- |
 | 401 | Missing, invalid, expired, or revoked API key. |
-| 429 | Per-key request limit exceeded. |
+| 429 | API-key or OAuth-account request limit exceeded. |
 | 503 | Authentication backend is not configured or temporarily unavailable. |
 | 405 | GET-based SSE is not supported; use POST transport. |
 
@@ -132,9 +132,9 @@ The Vercel deployment needs these server-side environment variables:
 - `GEMINI_API_KEY`
 - `GEMINI_MODEL` (optional)
 - `GEOLENS_USER_AGENT`
-- Optional image/geocoder tuning: `MAX_IMAGE_BYTES`, `GEMINI_IMAGE_MAX_DIMENSION`, `NOMINATIM_MIN_INTERVAL`
+- Optional image/geocoder tuning: `MAX_IMAGE_BYTES` (may lower, never raise, the hosted 3 MB cap), `GEMINI_IMAGE_MAX_DIMENSION`, `NOMINATIM_MIN_INTERVAL`
 
-The legacy `GEOLENS_API_TOKEN` is not used as a fallback for customer authentication.
+The legacy `GEOLENS_API_TOKEN` is not used and must not be configured.
 
 Supabase has announced deprecation of legacy `service_role` API keys in early 2027. Plan a controlled migration to the newer secret-key model, updating the backend's Supabase request headers and testing before disabling the legacy key. Never expose either credential to customers.
 
@@ -144,8 +144,8 @@ Supabase has announced deprecation of legacy `service_role` API keys in early 20
 - [ ] Test missing, malformed, revoked, expired, and rate-limited keys.
 - [ ] Test administrator list/create/revoke with the owner key.
 - [ ] Verify a non-admin customer key receives 403 from the admin endpoint.
-- [ ] Verify minute/day quotas are enforced across concurrent serverless instances.
-- [ ] Verify usage telemetry contains no raw keys or image contents.
+- [ ] Verify API-key and OAuth-account minute/day quotas are enforced across concurrent serverless instances.
+- [ ] Verify API-key and OAuth usage telemetry contains no raw credentials or image contents.
 - [ ] Configure provider usage/cost alerts and operational error monitoring.
 - [ ] Publish privacy, retention, acceptable-use, and support/revocation policies.
 - [ ] Replace public Nominatim before sustained high-volume traffic.
