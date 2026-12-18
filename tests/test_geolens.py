@@ -78,3 +78,26 @@ def test_oauth_quota_and_usage_are_wired():
     assert "geolens_check_oauth_user_limits" in source
     assert "geolens_record_oauth_usage" in source
     assert 'oauth_user_id = oauth_user["id"]' in source
+
+
+def test_metadata_extracts_embedded_gps(monkeypatch):
+    class FakeExif(dict):
+        def get_ifd(self, _tag):
+            return {
+                1: "N",
+                2: (6, 30, 0),
+                3: "E",
+                4: (3, 27, 0),
+            }
+
+    class FakeImage:
+        format = "JPEG"
+        width = 640
+        height = 480
+        def getexif(self):
+            return FakeExif()
+
+    monkeypatch.setattr(server.Image, "open", lambda *_args, **_kwargs: FakeImage())
+    result = server._metadata(b"not-decoded-by-the-mock")
+    assert result["gps"] == {"latitude": 6.5, "longitude": 3.45}
+    assert result["gps_metadata_present"] is True
