@@ -15,6 +15,13 @@ This checklist separates implemented capabilities from external-release requirem
 - [x] Legacy optional-token MCP route has been replaced with the same mandatory customer-key auth app.
 - [x] SQL create/revoke flow was exercised using a temporary test key, which was immediately revoked.
 
+## Implemented hardening
+
+- [x] OAuth tokens are validated with Supabase Auth, receive shared account-level minute/day quotas, and are metered against the authenticated user.
+- [x] Image Base64 size is checked before decoding; the hosted limit cannot exceed 3 MB.
+- [x] Wikimedia Commons results include creator, license, license URL, credit, attribution, and usage terms when supplied.
+- [x] Automated regression tests and GitHub Actions CI cover image parsing, GPS extraction, landmark variants, Commons metadata, and OAuth quota/metering wiring.
+
 ## Required live validation before inviting customers
 
 - [x] Confirm latest Vercel production deployment is Ready.
@@ -24,7 +31,7 @@ This checklist separates implemented capabilities from external-release requirem
 - [ ] Verify a non-admin customer key receives 403 from `/api/admin`.
 - [ ] Verify invalid, expired, revoked, and rate-limited keys receive expected responses.
 - [ ] Confirm minute/day quotas remain shared across concurrent serverless instances.
-- [ ] Confirm logs never include raw keys, authorization headers, or uploaded image bytes.
+- [ ] Confirm logs never include raw keys, OAuth tokens, authorization headers, or uploaded image bytes.
 - [ ] Configure provider usage/cost alerts and operational error monitoring.
 - [ ] Publish privacy, retention, acceptable-use, and support/revocation policies.
 - [ ] Set up a support contact and incident/key-compromise response.
