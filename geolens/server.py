@@ -24,7 +24,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 NOMINATIM_URL = os.getenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org")
 WIKIMEDIA_ENDPOINT = "https://commons.wikimedia.org/w/api.php"
-MAX_IMAGE_BYTES = int(os.getenv("MAX_IMAGE_BYTES", str(12 * 1024 * 1024)))
+MAX_IMAGE_BYTES = min(int(os.getenv("MAX_IMAGE_BYTES", str(3 * 1024 * 1024))), 3 * 1024 * 1024)
 mcp = FastMCP(
     APP_NAME,
     host="0.0.0.0",
@@ -39,7 +39,10 @@ GEMINI_IMAGE_MAX_DIMENSION = max(512, int(os.getenv("GEMINI_IMAGE_MAX_DIMENSION"
 
 
 def _decode_image(image_base64: str) -> tuple[bytes, Image.Image]:
-    raw = image_base64.split(",", 1)[-1]
+    raw = image_base64.split(",", 1)[-1].strip()
+    max_encoded_length = 4 * ((MAX_IMAGE_BYTES + 2) // 3)
+    if len(raw) > max_encoded_length:
+        raise ValueError(f"Image exceeds {MAX_IMAGE_BYTES // (1024 * 1024)} MB limit")
     data = base64.b64decode(raw, validate=True)
     if len(data) > MAX_IMAGE_BYTES:
         raise ValueError(f"Image exceeds {MAX_IMAGE_BYTES // (1024 * 1024)} MB limit")
@@ -257,8 +260,19 @@ def _commons_search(q: str, limit: int = 6) -> list[dict[str, Any]]:
         width, height = int(info.get("width") or 0), int(info.get("height") or 0)
         if width < 500 or height < 300:
             continue
+        ext = info.get("extmetadata") or {}
+        def ext_value(key: str) -> str | None:
+            entry = ext.get(key) or {}
+            value = entry.get("value") if isinstance(entry, dict) else entry
+            return re.sub(r"<[^>]*>", "", str(value)).strip()[:1000] if value else None
         results.append({
             "title": title,
+            "creator": ext_value("Artist"),
+            "license": ext_value("LicenseShortName"),
+            "license_url": ext_value("LicenseUrl"),
+            "credit": ext_value("Credit"),
+            "attribution": ext_value("Attribution"),
+            "usage_terms": ext_value("UsageTerms"),
             "thumbnail": info.get("thumburl"),
             "file_url": info.get("url"),
             "mime": mime,
