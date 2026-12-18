@@ -1,0 +1,1 @@
+alter table geolens_private.usage_events alter column api_key_id drop not null;
