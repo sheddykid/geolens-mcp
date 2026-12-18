@@ -83,6 +83,7 @@ class CustomerAPIKeyAuth:
 
         credential = bearer.strip()
         api_key_id = None
+        oauth_user_id = None
         try:
             key_hash = hashlib.sha256(credential.encode("utf-8")).hexdigest()
             auth_rows = await asyncio.to_thread(_rpc, "geolens_authenticate_api_key", {"p_key_hash": key_hash})
@@ -115,6 +116,16 @@ class CustomerAPIKeyAuth:
                 oauth_user = await asyncio.to_thread(validate_oauth_token)
                 if not oauth_user:
                     for message in _response(401, "Invalid or expired GeoLens OAuth access token", [(b"www-authenticate", challenge)]):
+                        await send(message)
+                    return
+                oauth_user_id = oauth_user["id"]
+                limits = await asyncio.to_thread(_rpc, "geolens_check_oauth_user_limits", {
+                    "p_user_id": oauth_user_id,
+                    "p_requests_per_minute": 10,
+                    "p_requests_per_day": 500,
+                })
+                if not isinstance(limits, list) or not limits or not limits[0].get("allowed"):
+                    for message in _response(429, "GeoLens OAuth account rate limit exceeded", [(b"retry-after", b"60")]):
                         await send(message)
                     return
         except requests.RequestException:
@@ -164,18 +175,23 @@ class CustomerAPIKeyAuth:
             duration_ms = max(0, int((time.monotonic() - started) * 1000))
             outcome = "success" if response_status < 400 else "error"
             try:
-                await asyncio.to_thread(
-                    _rpc,
-                    "geolens_record_usage",
-                    {
+                if oauth_user_id:
+                    await asyncio.to_thread(_rpc, "geolens_record_oauth_usage", {
+                        "p_user_id": oauth_user_id,
+                        "p_tool_name": "mcp_http_request",
+                        "p_outcome": outcome,
+                        "p_duration_ms": duration_ms,
+                        "p_request_id": request_id,
+                    })
+                else:
+                    await asyncio.to_thread(_rpc, "geolens_record_usage", {
                         "p_api_key_id": api_key_id,
                         "p_tool_name": "mcp_http_request",
                         "p_outcome": outcome,
                         "p_duration_ms": duration_ms,
                         "p_input_bytes": None,
                         "p_request_id": request_id,
-                    },
-                )
+                    })
             except Exception:
                 # Usage telemetry is best-effort; authentication and quotas remain enforced.
                 pass
