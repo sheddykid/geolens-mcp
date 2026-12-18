@@ -188,8 +188,8 @@ def _place_query_variants(query: str) -> list[str]:
         return []
     variants = [original]
     # OSM records frequently differ only in hyphenation and spacing.
-    variants.append(re.sub(r"\\s*[-–—]\\s*", " ", original))
-    variants.append(re.sub(r"\\s+", " ", re.sub(r"[-–—]", " ", original)))
+    variants.append(re.sub(r"\s*[-–—]\s*", " ", original))
+    variants.append(re.sub(r"\s+, " ", re.sub(r"[-–—]", " ", original)))
     normalized = re.sub(r"[^a-z0-9 ]+", " ", original.lower())
     normalized = " ".join(normalized.split())
     alias_groups = {
