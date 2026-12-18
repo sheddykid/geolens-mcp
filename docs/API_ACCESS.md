@@ -101,7 +101,7 @@ Treat the returned `key` field as a secret. Do not paste the response into chat 
 
 ## Customer onboarding: current process
 
-GeoLens now supports administrator-issued customer keys, listing key metadata, and revoking keys. It does not yet have public self-service signup, a customer dashboard, billing, or self-service key rotation.
+GeoLens now supports administrator-issued customer keys, listing key metadata, and revoking keys. The customer dashboard supports Supabase Auth sign-in, usage summaries, API-key creation, listing, and revocation. Billing is not implemented; customer key management is available through the dashboard rather than public administrator endpoints.
 
 Recommended operator workflow:
 
