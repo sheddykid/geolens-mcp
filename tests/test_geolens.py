@@ -82,6 +82,9 @@ def test_oauth_quota_and_usage_are_wired():
 
 def test_metadata_extracts_embedded_gps(monkeypatch):
     class FakeExif(dict):
+        def __init__(self):
+            super().__init__({server.ExifTags.IFD.GPSInfo: 1})
+
         def get_ifd(self, _tag):
             return {
                 1: "N",
