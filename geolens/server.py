@@ -178,6 +178,52 @@ def _nominatim_search(q: str, limit: int = 5) -> list[dict[str, Any]]:
     return [dict(item) for item in _nominatim_search_cached(query, max(1, min(int(limit), 10)))]
 
 
+def _place_query_variants(query: str) -> list[str]:
+    """Generate conservative spelling variants for landmark names used by OSM."""
+    original = " ".join(query.split()).strip()
+    if not original:
+        return []
+    variants = [original]
+    # OSM records frequently differ only in hyphenation and spacing.
+    variants.append(re.sub(r"\\s*[-–—]\\s*", " ", original))
+    variants.append(re.sub(r"\\s+", " ", re.sub(r"[-–—]", " ", original)))
+    normalized = re.sub(r"[^a-z0-9 ]+", " ", original.lower())
+    normalized = " ".join(normalized.split())
+    alias_groups = {
+        "lekki ikoyi link bridge": [
+            "Lekki - Ikoyi Bridge, Lagos, Nigeria",
+            "Lekki Ikoyi Bridge, Lagos, Nigeria",
+            "Lekki-Ikoyi Bridge, Lagos, Nigeria",
+            "Lekki - Ikoyi Link Bridge, Lagos, Nigeria",
+        ],
+    }
+    for key, aliases in alias_groups.items():
+        if key in normalized:
+            variants.extend(aliases)
+    # Keep original context while removing punctuation-only differences.
+    return list(dict.fromkeys(" ".join(item.split())[:240] for item in variants if item.strip()))[:6]
+
+
+def _search_place_variants(query: str, limit: int = 5) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Search exact and common name variants, merging duplicate OSM records."""
+    attempts = []
+    results = []
+    seen = set()
+    for variant in _place_query_variants(query):
+        found = _nominatim_search(variant, limit)
+        attempts.append({"query": variant, "result_count": len(found)})
+        for item in found:
+            key = (item.get("osm_type"), item.get("osm_id")) if item.get("osm_id") else (
+                round(item["latitude"], 5), round(item["longitude"], 5), item.get("display_name")
+            )
+            if key not in seen:
+                seen.add(key)
+                results.append(item)
+        if results:
+            break
+    return results[:max(1, min(int(limit), 10))], attempts
+
+
 def _commons_search(q: str, limit: int = 6) -> list[dict[str, Any]]:
     """Search Commons for usable photographic references; exclude PDFs and non-image files."""
     response = requests.get(
@@ -341,9 +387,11 @@ def search_visual_matches(query: str, limit: int = 6) -> dict[str, Any]:
 @mcp.tool()
 def search_places(query: str, limit: int = 5) -> dict[str, Any]:
     """Search worldwide OpenStreetMap place data by landmark, street, business or location description."""
+    results, search_attempts = _search_place_variants(query, limit)
     return {
         "query": query,
-        "results": _nominatim_search(query, limit),
+        "search_attempts": search_attempts,
+        "results": results,
         "attribution": "© OpenStreetMap contributors",
         "policy": "https://operations.osmfoundation.org/policies/nominatim/",
     }
@@ -352,9 +400,10 @@ def search_places(query: str, limit: int = 5) -> dict[str, Any]:
 @mcp.tool()
 def verify_location(candidate_name_or_address: str) -> dict[str, Any]:
     """Check whether a named candidate location exists in OpenStreetMap and return coordinates and a map link."""
-    results = _nominatim_search(candidate_name_or_address, 5)
+    results, search_attempts = _search_place_variants(candidate_name_or_address, 5)
     return {
         "candidate": candidate_name_or_address,
+        "search_attempts": search_attempts,
         "verified_candidates": results,
         "warning": "A geocoder match verifies that a place record exists, not that the uploaded photo was taken there.",
     }
@@ -497,8 +546,12 @@ def locate_image(image_base64: str, context: str = "", max_candidates: int = 5) 
     query_results = []
     for query in search_queries:
         try:
-            found = _nominatim_search(query, max_candidates)
-            query_results.append({"query": query, "result_count": len(found)})
+            found, attempts = _search_place_variants(query, max_candidates)
+            query_results.append({
+                "query": query,
+                "result_count": len(found),
+                "search_attempts": attempts,
+            })
             for item in found:
                 key = (round(item["latitude"], 4), round(item["longitude"], 4), item.get("display_name"))
                 if key not in seen:
